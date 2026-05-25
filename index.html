@@ -1,0 +1,371 @@
+
+<div id="pe-root" style="width:100%;height:600px;position:relative;overflow:hidden;border-radius:var(--border-radius-lg);border:0.5px solid var(--color-border-tertiary);">
+<canvas id="three-canvas" style="display:block;width:100%;height:100%;"></canvas>
+
+<div id="ui-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;">
+  <div style="position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.6);color:#fff;padding:6px 18px;border-radius:20px;font-size:13px;font-weight:500;pointer-events:none;">
+    ยิมพลศึกษา — มหาวิทยาลัยราชภัฏธนบุรี
+  </div>
+  <div style="position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.55);color:#fff;padding:5px 16px;border-radius:16px;font-size:12px;pointer-events:none;text-align:center;">
+    WASD / ลูกศร = เดิน &nbsp;|&nbsp; Mouse drag = มอง &nbsp;|&nbsp; คลิกปุ่ม = เปิด Panel
+  </div>
+  <div id="crosshair" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:16px;height:16px;pointer-events:none;">
+    <div style="position:absolute;top:7px;left:0;width:16px;height:2px;background:rgba(255,255,255,0.7);border-radius:1px;"></div>
+    <div style="position:absolute;left:7px;top:0;width:2px;height:16px;background:rgba(255,255,255,0.7);border-radius:1px;"></div>
+  </div>
+</div>
+
+<button id="panel-btn" style="position:absolute;top:12px;right:14px;background:rgba(30,80,180,0.9);color:#fff;border:none;border-radius:10px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;z-index:20;">
+  📸 อัปโหลดรูปภาพ
+</button>
+
+<div id="upload-panel" style="display:none;position:absolute;top:0;right:0;width:260px;height:100%;background:rgba(15,25,60,0.95);color:#fff;z-index:30;overflow-y:auto;border-left:1px solid rgba(255,255,255,0.12);">
+  <div style="padding:16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+      <span style="font-weight:600;font-size:15px;">📸 แกลเลอรีรูปภาพ</span>
+      <button id="close-panel" style="background:rgba(255,255,255,0.12);border:none;color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">✕</button>
+    </div>
+    <div id="drop-zone" style="border:2px dashed rgba(255,255,255,0.35);border-radius:10px;padding:20px 10px;text-align:center;cursor:pointer;transition:background 0.2s;margin-bottom:12px;">
+      <div style="font-size:28px;margin-bottom:6px;">⬆️</div>
+      <div style="font-size:13px;color:rgba(255,255,255,0.8);">คลิกหรือลาก<br>ไฟล์รูปภาพมาวางที่นี่</div>
+      <input id="file-input" type="file" accept="image/*" multiple style="display:none;">
+    </div>
+    <div style="font-size:12px;color:rgba(255,255,255,0.5);margin-bottom:10px;">รูปภาพจะปรากฏบนผนังยิม</div>
+    <div id="gallery" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"></div>
+  </div>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const canvas = document.getElementById('three-canvas');
+const root = document.getElementById('pe-root');
+
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+scene.fog = new THREE.Fog(0x87CEEB, 20, 60);
+
+const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 100);
+camera.position.set(0, 1.7, 8);
+
+function resize(){
+  const w = root.clientWidth, h = root.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w/h;
+  camera.updateProjectionMatrix();
+}
+resize();
+
+function makeCanvasTex(fn, w, h){
+  const c = document.createElement('canvas');
+  c.width=w; c.height=h;
+  fn(c.getContext('2d'),w,h);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}
+
+const floorTex = makeCanvasTex((ctx,w,h)=>{
+  ctx.fillStyle='#c8a060';
+  ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle='#b08040';
+  ctx.lineWidth=3;
+  const bw=60,bh=30;
+  for(let x=0;x<w;x+=bw){for(let y=0;y<h;y+=bh){
+    const off=(Math.floor(y/bh)%2)*bw/2;
+    ctx.strokeRect(x+off,y,bw,bh);
+  }}
+  ctx.strokeStyle='#ffdd44';
+  ctx.lineWidth=4;
+  ctx.strokeRect(30,30,w-60,h-60);
+  ctx.strokeStyle='#ffdd44';
+  ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(w/2,30);ctx.lineTo(w/2,h-30);ctx.stroke();
+  ctx.beginPath();ctx.arc(w/2,h/2,60,0,Math.PI*2);ctx.stroke();
+},512,512);
+floorTex.wrapS=floorTex.wrapT=THREE.RepeatWrapping;
+floorTex.repeat.set(4,4);
+
+const wallTex = makeCanvasTex((ctx,w,h)=>{
+  ctx.fillStyle='#e8dcc8';
+  ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#1a5c8a';
+  ctx.fillRect(0,h*0.3,w,h*0.06);
+  ctx.fillStyle='#c8a020';
+  ctx.fillRect(0,h*0.36,w,h*0.02);
+  ctx.fillStyle='#1a5c8a';
+  ctx.fillRect(0,h*0.6,w,h*0.06);
+  ctx.strokeStyle='rgba(150,130,100,0.25)';
+  ctx.lineWidth=1;
+  for(let y=0;y<h;y+=20){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+},256,256);
+
+const ceilTex = makeCanvasTex((ctx,w,h)=>{
+  ctx.fillStyle='#f0ede8';
+  ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle='#d8d4cc';
+  ctx.lineWidth=1;
+  for(let x=0;x<w;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}
+  for(let y=0;y<h;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+},256,256);
+
+const RL=20,RW=14,RH=10;
+
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(RL,RW),new THREE.MeshLambertMaterial({map:floorTex}));
+floor.rotation.x=-Math.PI/2;scene.add(floor);
+
+const ceil=new THREE.Mesh(new THREE.PlaneGeometry(RL,RW),new THREE.MeshLambertMaterial({map:ceilTex}));
+ceil.rotation.x=Math.PI/2;ceil.position.y=RH;scene.add(ceil);
+
+function makeWall(w,h,pos,rot,name){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshLambertMaterial({map:wallTex.clone(),side:THREE.DoubleSide}));
+  m.position.set(...pos);if(rot)m.rotation.set(...rot);m.name=name;scene.add(m);return m;
+}
+makeWall(RL,RH,[0,RH/2,-RW/2],[0,0,0],'wallN');
+makeWall(RL,RH,[0,RH/2,RW/2],[0,Math.PI,0],'wallS');
+makeWall(RW,RH,[-RL/2,RH/2,0],[0,Math.PI/2,0],'wallW');
+const wallE=makeWall(RW,RH,[RL/2,RH/2,0],[0,-Math.PI/2,0],'wallE');
+
+function addBanner(wallMesh,text,color,bw,bh,ox,oy){
+  const tc=makeCanvasTex((ctx,w,h)=>{
+    ctx.fillStyle=color;ctx.fillRect(0,0,w,h);
+    ctx.fillStyle='#fff';ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(text,w/2,h/2);
+  },512,128);
+  const bm=new THREE.Mesh(new THREE.PlaneGeometry(bw,bh),new THREE.MeshLambertMaterial({map:tc,transparent:true}));
+  bm.position.copy(wallMesh.position);
+  bm.rotation.copy(wallMesh.rotation);
+  const dir=new THREE.Vector3(0,0,1).applyEuler(wallMesh.rotation);
+  bm.position.addScaledVector(dir,0.05);
+  bm.position.y+=oy;bm.position.x+=ox;
+  scene.add(bm);
+}
+addBanner(scene.getObjectByName('wallN'),'มหาวิทยาลัยราชภัฏธนบุรี','#1a5c8a',9,1.2,0,1.5);
+addBanner(scene.getObjectByName('wallN'),'DHURAKIJ PUNDIT UNIVERSITY','#c8a020',7,0.7,0,0.4);
+addBanner(scene.getObjectByName('wallS'),'อาคารพลศึกษา','#1a5c8a',6,1.0,0,1.2);
+addBanner(scene.getObjectByName('wallW'),'สาขาวิชาพลศึกษา','#2a7a3a',6,1.0,0,1.2);
+
+const imgPanels=[];
+function addImgPanel(wallMesh,ox,oy,pw,ph){
+  const tc=makeCanvasTex((ctx,w,h)=>{
+    ctx.fillStyle='#333';ctx.fillRect(0,0,w,h);
+    ctx.fillStyle='rgba(255,255,255,0.1)';ctx.fillRect(4,4,w-8,h-8);
+    ctx.fillStyle='rgba(255,255,255,0.5)';ctx.font='24px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText('📷 รูปภาพ',w/2,h/2);
+  },512,384);
+  const mat=new THREE.MeshLambertMaterial({map:tc,transparent:true});
+  const bm=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),mat);
+  bm.position.copy(wallMesh.position);bm.rotation.copy(wallMesh.rotation);
+  const dir=new THREE.Vector3(0,0,1).applyEuler(wallMesh.rotation);
+  bm.position.addScaledVector(dir,0.08);
+  bm.position.y+=oy;bm.position.x+=ox;
+  scene.add(bm);imgPanels.push(mat);return mat;
+}
+const wn=scene.getObjectByName('wallN'),we=wallE;
+addImgPanel(wn,-5,-.5,3,2.2);addImgPanel(wn,-1,-.5,3,2.2);addImgPanel(wn,3,-.5,3,2.2);
+addImgPanel(we,0,-0.5,3,2.2);addImgPanel(we,-4.5,-0.5,3,2.2);
+
+function makeBox(w,h,d,color,pos,shadows){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color}));
+  m.position.set(...pos);if(shadows){m.castShadow=true;m.receiveShadow=true;}
+  scene.add(m);return m;
+}
+function makeEquip(){
+  const hoopPost=makeBox(0.1,4.5,0.1,0x888888,[-8,2.25,-5],true);
+  makeBox(1.8,0.1,0.05,0xcc8822,[-8,4.5,-5.05],true);
+  const hoopGeo=new THREE.TorusGeometry(0.4,0.04,8,24);
+  const hoop=new THREE.Mesh(hoopGeo,new THREE.MeshLambertMaterial({color:0xff6600}));
+  hoop.position.set(-8,4.1,-5.2);hoop.rotation.x=Math.PI/2;scene.add(hoop);
+
+  const hoopPost2=makeBox(0.1,4.5,0.1,0x888888,[8,2.25,5],true);
+  makeBox(1.8,0.1,0.05,0xcc8822,[8,4.5,5.05],true);
+  const hoop2=new THREE.Mesh(hoopGeo.clone(),new THREE.MeshLambertMaterial({color:0xff6600}));
+  hoop2.position.set(8,4.1,5.2);hoop2.rotation.x=Math.PI/2;scene.add(hoop2);
+
+  makeBox(2,0.08,0.9,0x4488cc,[-6,1.2,-5.5],true);
+  makeBox(2,0.08,0.9,0x4488cc,[6,1.2,5.5],true);
+
+  for(let i=-2;i<=2;i++){
+    makeBox(0.3,0.9,0.6,0x333333,[i*1.4-6,-0.55,6],true);
+  }
+  for(let i=0;i<5;i++){
+    const ballGeo=new THREE.SphereGeometry(0.22,12,12);
+    const ball=new THREE.Mesh(ballGeo,new THREE.MeshLambertMaterial({color:0xff6600}));
+    ball.position.set(-6+i*0.8,0.22,6.3);scene.add(ball);
+  }
+
+  makeBox(5.5,0.05,2,0x8B4513,[0,0.05,-5.5],true);
+  makeBox(0.08,0.8,2,0x8B4513,[-2.7,0.45,-5.5],true);
+  makeBox(0.08,0.8,2,0x8B4513,[2.7,0.45,-5.5],true);
+
+  for(let x=-3.5;x<=3.5;x+=1.5){
+    makeBox(0.4,0.6,0.4,0x4a7a3a,[x,-0.3,-5.3],true);
+  }
+
+  makeBox(3,0.05,1,0x666688,[6,-0.3,-3],true);
+  makeBox(0.08,1.2,0.08,0x888888,[4.5,0.35,-2.5],true);
+  makeBox(0.08,1.2,0.08,0x888888,[7.5,0.35,-2.5],true);
+  makeBox(3,0.06,0.06,0xffffff,[6,1.0,-2.5],true);
+
+  for(let i=0;i<6;i++){
+    makeBox(0.06,0.06,2,0xddcc88,[-9+i*0.8,2.5+Math.sin(i)*0.4,0],false);
+  }
+  for(let i=0;i<6;i++){
+    makeBox(0.06,0.06,2,0xddcc88,[4+i*0.8,2.5+Math.cos(i)*0.4,0],false);
+  }
+
+  makeBox(1.5,0.06,0.5,0x2244aa,[-4,-0.45,-4],true);
+  makeBox(1.5,0.06,0.5,0x2244aa,[-5,-0.45,-5],true);
+
+  for(let i=0;i<4;i++){
+    makeBox(0.15,0.15,0.15,0xff3333,[2+i*0.4,-0.425,4],true);
+  }
+  for(let i=0;i<4;i++){
+    makeBox(0.15,0.15,0.15,0x3333ff,[2+i*0.4,-0.425,4.3],true);
+  }
+
+  makeBox(2.5,0.12,1,0x5522cc,[5,-0.44,-5],true);
+  for(let i=0;i<3;i++){
+    makeBox(0.2,0.45+i*0.15,0.2,0x8844ff,[4+i*0.9,-0.275+i*0.075,-5],true);
+  }
+}
+makeEquip();
+
+const ambLight=new THREE.AmbientLight(0xffffff,0.55);scene.add(ambLight);
+const dirLight=new THREE.DirectionalLight(0xfff8e0,0.9);
+dirLight.position.set(5,12,5);dirLight.castShadow=true;
+dirLight.shadow.mapSize.set(1024,1024);scene.add(dirLight);
+for(let x=-6;x<=6;x+=6){
+  const pt=new THREE.PointLight(0xfff0cc,0.4,18);
+  pt.position.set(x,RH-0.5,0);scene.add(pt);
+  const lampGeo=new THREE.CylinderGeometry(0.15,0.3,0.3,8);
+  const lamp=new THREE.Mesh(lampGeo,new THREE.MeshLambertMaterial({color:0xffffcc,emissive:0xffffcc,emissiveIntensity:0.6}));
+  lamp.position.set(x,RH-0.2,0);scene.add(lamp);
+}
+
+let yaw=0,pitch=0,moveF=false,moveB=false,moveL=false,moveR=false;
+let lastX=null,lastY=null,isDragging=false;
+
+canvas.addEventListener('mousedown',e=>{isDragging=true;lastX=e.clientX;lastY=e.clientY;});
+window.addEventListener('mouseup',()=>{isDragging=false;});
+window.addEventListener('mousemove',e=>{
+  if(!isDragging)return;
+  if(lastX!==null){yaw-=(e.clientX-lastX)*0.003;pitch-=(e.clientY-lastY)*0.003;pitch=Math.max(-1.1,Math.min(1.1,pitch));}
+  lastX=e.clientX;lastY=e.clientY;
+});
+canvas.addEventListener('touchstart',e=>{isDragging=true;lastX=e.touches[0].clientX;lastY=e.touches[0].clientY;},{passive:true});
+window.addEventListener('touchend',()=>{isDragging=false;});
+window.addEventListener('touchmove',e=>{
+  if(!isDragging||!e.touches[0])return;
+  yaw-=(e.touches[0].clientX-lastX)*0.003;pitch-=(e.touches[0].clientY-lastY)*0.003;pitch=Math.max(-1.1,Math.min(1.1,pitch));
+  lastX=e.touches[0].clientX;lastY=e.touches[0].clientY;
+},{passive:true});
+
+window.addEventListener('keydown',e=>{
+  if(e.key==='w'||e.key==='ArrowUp')moveF=true;
+  if(e.key==='s'||e.key==='ArrowDown')moveB=true;
+  if(e.key==='a'||e.key==='ArrowLeft')moveL=true;
+  if(e.key==='d'||e.key==='ArrowRight')moveR=true;
+});
+window.addEventListener('keyup',e=>{
+  if(e.key==='w'||e.key==='ArrowUp')moveF=false;
+  if(e.key==='s'||e.key==='ArrowDown')moveB=false;
+  if(e.key==='a'||e.key==='ArrowLeft')moveL=false;
+  if(e.key==='d'||e.key==='ArrowRight')moveR=false;
+});
+
+const SPEED=0.07,BORDER=RL/2-0.7,BORD2=RW/2-0.7;
+const fwd=new THREE.Vector3(),right=new THREE.Vector3();
+
+let uploaded=[];
+function updateWallPanels(){
+  uploaded.forEach((imgUrl,i)=>{
+    if(i>=imgPanels.length)return;
+    const img=new Image();img.onload=()=>{
+      const c=document.createElement('canvas');c.width=512;c.height=384;
+      const ctx=c.getContext('2d');
+      ctx.fillStyle='#222';ctx.fillRect(0,0,512,384);
+      const ar=img.width/img.height,tw=512,th=384;
+      let dw,dh,dx,dy;
+      if(ar>tw/th){dw=tw;dh=tw/ar;dx=0;dy=(th-dh)/2;}
+      else{dh=th;dw=th*ar;dx=(tw-dw)/2;dy=0;}
+      ctx.drawImage(img,dx,dy,dw,dh);
+      ctx.strokeStyle='rgba(255,255,255,0.3)';ctx.lineWidth=6;ctx.strokeRect(3,3,506,378);
+      imgPanels[i].map=new THREE.CanvasTexture(c);
+      imgPanels[i].needsUpdate=true;
+    };img.src=imgUrl;
+  });
+}
+
+document.getElementById('panel-btn').onclick=()=>{
+  const p=document.getElementById('upload-panel');
+  p.style.display=p.style.display==='none'?'block':'none';
+};
+document.getElementById('close-panel').onclick=()=>{
+  document.getElementById('upload-panel').style.display='none';
+};
+
+const dz=document.getElementById('drop-zone'),fi=document.getElementById('file-input');
+dz.onclick=()=>fi.click();
+dz.ondragover=e=>{e.preventDefault();dz.style.background='rgba(255,255,255,0.08)';};
+dz.ondragleave=()=>{dz.style.background='';};
+dz.ondrop=e=>{e.preventDefault();dz.style.background='';handleFiles(e.dataTransfer.files);};
+fi.onchange=()=>handleFiles(fi.files);
+
+function handleFiles(files){
+  Array.from(files).forEach(f=>{
+    if(!f.type.startsWith('image/'))return;
+    const reader=new FileReader();
+    reader.onload=ev=>{
+      uploaded.push(ev.target.result);
+      addThumb(ev.target.result,uploaded.length-1);
+      updateWallPanels();
+    };reader.readAsDataURL(f);
+  });
+}
+
+function addThumb(src,idx){
+  const gallery=document.getElementById('gallery');
+  const wrap=document.createElement('div');
+  wrap.style.cssText='position:relative;border-radius:6px;overflow:hidden;aspect-ratio:4/3;cursor:pointer;border:1.5px solid rgba(255,255,255,0.2);';
+  const img=document.createElement('img');
+  img.src=src;img.style.cssText='width:100%;height:100%;object-fit:cover;display:block;';
+  const lbl=document.createElement('div');
+  lbl.style.cssText='position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,0.6);color:#fff;font-size:10px;padding:2px 5px;text-align:center;';
+  lbl.textContent='แผ่น '+(idx+1);
+  const del=document.createElement('button');
+  del.textContent='✕';del.style.cssText='position:absolute;top:3px;right:3px;background:rgba(200,0,0,0.75);border:none;color:#fff;border-radius:4px;width:20px;height:20px;cursor:pointer;font-size:11px;padding:0;';
+  del.onclick=(e)=>{e.stopPropagation();uploaded.splice(idx,1);gallery.removeChild(wrap);updateWallPanels();};
+  wrap.appendChild(img);wrap.appendChild(lbl);wrap.appendChild(del);gallery.appendChild(wrap);
+}
+
+let clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=clock.getDelta();
+  const euler=new THREE.Euler(pitch,yaw,0,'YXZ');
+  camera.rotation.copy(euler);
+  fwd.set(Math.sin(yaw),0,Math.cos(yaw)).negate();
+  right.set(Math.cos(yaw),0,-Math.sin(yaw)).negate();
+  const move=new THREE.Vector3();
+  if(moveF)move.addScaledVector(fwd,SPEED);
+  if(moveB)move.addScaledVector(fwd,-SPEED);
+  if(moveL)move.addScaledVector(right,-SPEED);
+  if(moveR)move.addScaledVector(right,SPEED);
+  camera.position.add(move);
+  camera.position.x=Math.max(-BORDER,Math.min(BORDER,camera.position.x));
+  camera.position.z=Math.max(-BORD2,Math.min(BORD2,camera.position.z));
+  camera.position.y=1.7;
+  renderer.render(scene,camera);
+}
+animate();
+
+window.addEventListener('resize',resize);
+const ro=new ResizeObserver(resize);ro.observe(root);
+})();
+</script>
